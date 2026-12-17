@@ -1,0 +1,62 @@
+{
+  "date": "2026-12-17",
+  "files": {
+    "builder.rs": {
+      "budget": 50,
+      "mainline_apis": 0,
+      "proof_all": 0,
+      "proof_to_exec_ratio": 0.0,
+      "rust_mode": 56,
+      "spec_all": 0,
+      "trusted": 0,
+      "unplanned": 0,
+      "unverified": 50,
+      "verified_apis": 0,
+      "verified_exec": 0,
+      "verified_pct": 0.0
+    },
+    "lib.rs": {
+      "budget": 528,
+      "mainline_apis": 30,
+      "proof_all": 0,
+      "proof_to_exec_ratio": 0.0,
+      "rust_mode": 772,
+      "spec_all": 0,
+      "trusted": 0,
+      "unplanned": 0,
+      "unverified": 528,
+      "verified_apis": 0,
+      "verified_exec": 0,
+      "verified_pct": 0.0
+    },
+    "serde.rs": {
+      "budget": 31,
+      "mainline_apis": 0,
+      "proof_all": 0,
+      "proof_to_exec_ratio": 0.0,
+      "rust_mode": 62,
+      "spec_all": 0,
+      "trusted": 0,
+      "unplanned": 31,
+      "unverified": 0,
+      "verified_apis": 0,
+      "verified_exec": 0,
+      "verified_pct": 0.0
+    }
+  },
+  "sha": null,
+  "totals": {
+    "budget": 609,
+    "mainline_apis": 30,
+    "proof_all": 0,
+    "proof_to_exec_ratio": 0.0,
+    "rust_mode": 890,
+    "spec_all": 0,
+    "trusted": 0,
+    "unplanned": 31,
+    "unverified": 578,
+    "verified_apis": 0,
+    "verified_exec": 0,
+    "verified_pct": 0.0
+  }
+}

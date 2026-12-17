@@ -1,0 +1,10 @@
+[workspace]
+
+[package]
+name = "xtask"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+verikit = { git = "https://github.com/StellunaCitron/verikit.git", branch = "main" }

@@ -1,0 +1,44 @@
+name = "vslab"
+upstream_crate = "slab"
+upstream_version = "0.4.12"
+
+[stats]
+unplanned = ["src/serde.rs"]
+
+[tcb]
+
+[[tcb.allow]]
+file = "src/lib.rs"
+kind = "unsafe"
+symbol = "entries_ptr.add(key)"
+reason = "get_disjoint_mut checks uniqueness and bounds before borrowing distinct entries without reallocating."
+
+[[tcb.allow]]
+file = "src/lib.rs"
+kind = "unsafe"
+symbol = "res_ptr.add(i).write(entry)"
+reason = "get_disjoint_mut enumerates N keys and writes each corresponding array slot exactly once."
+
+[[tcb.allow]]
+file = "src/lib.rs"
+kind = "unsafe"
+symbol = "res.assume_init()"
+reason = "Only the successful loop exit reaches this point, after all N references have been written."
+
+[[tcb.allow]]
+file = "src/lib.rs"
+kind = "unsafe"
+symbol = "fn get_unchecked("
+reason = "The caller must supply an occupied in-bounds key for the shared borrow."
+
+[[tcb.allow]]
+file = "src/lib.rs"
+kind = "unsafe"
+symbol = "fn get_unchecked_mut("
+reason = "The caller must supply an occupied in-bounds key under an exclusive slab borrow."
+
+[[tcb.allow]]
+file = "src/lib.rs"
+kind = "unsafe"
+symbol = "fn get2_unchecked_mut("
+reason = "The caller guarantees distinct occupied in-bounds keys, so the two mutable references cannot overlap."

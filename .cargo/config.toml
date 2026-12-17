@@ -1,0 +1,5 @@
+[alias]
+vk = "run --manifest-path xtask/Cargo.toml --"
+
+[env]
+RUSTC_BOOTSTRAP = "1"

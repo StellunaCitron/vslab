@@ -1,0 +1,20 @@
+[
+  {
+    "date": "2026-12-17",
+    "sha": null,
+    "totals": {
+      "budget": 609,
+      "mainline_apis": 30,
+      "proof_all": 0,
+      "proof_to_exec_ratio": 0.0,
+      "rust_mode": 890,
+      "spec_all": 0,
+      "trusted": 0,
+      "unplanned": 31,
+      "unverified": 578,
+      "verified_apis": 0,
+      "verified_exec": 0,
+      "verified_pct": 0.0
+    }
+  }
+]

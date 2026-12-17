@@ -1,0 +1,25 @@
+[package]
+name = "vslab"
+version = "0.4.12"
+edition = "2021"
+
+[lib]
+name = "slab"
+
+[package.metadata.verus]
+verify = true
+
+[features]
+default = ["std"]
+std = []
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
+[dependencies]
+serde = { version = "1", optional = true, default-features = false, features = ["alloc"] }
+vstd = { version = "0.0.0-2026-12-13-1030", default-features = false, features = ["alloc"] }
+
+[dev-dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_test = "1"
