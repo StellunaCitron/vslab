@@ -18,16 +18,16 @@
     "lib.rs": {
       "budget": 528,
       "mainline_apis": 30,
-      "proof_all": 0,
-      "proof_to_exec_ratio": 0.0,
-      "rust_mode": 772,
-      "spec_all": 0,
+      "proof_all": 163,
+      "proof_to_exec_ratio": 3.32,
+      "rust_mode": 702,
+      "spec_all": 179,
       "trusted": 0,
       "unplanned": 0,
-      "unverified": 528,
-      "verified_apis": 0,
-      "verified_exec": 0,
-      "verified_pct": 0.0
+      "unverified": 425,
+      "verified_apis": 11,
+      "verified_exec": 103,
+      "verified_pct": 19.51
     },
     "serde.rs": {
       "budget": 31,
@@ -44,19 +44,19 @@
       "verified_pct": 0.0
     }
   },
-  "sha": null,
+  "sha": "a133e87abf36986bcb53f826688a96712faabf43",
   "totals": {
     "budget": 609,
     "mainline_apis": 30,
-    "proof_all": 0,
-    "proof_to_exec_ratio": 0.0,
-    "rust_mode": 890,
-    "spec_all": 0,
+    "proof_all": 163,
+    "proof_to_exec_ratio": 3.32,
+    "rust_mode": 820,
+    "spec_all": 179,
     "trusted": 0,
     "unplanned": 31,
-    "unverified": 578,
-    "verified_apis": 0,
-    "verified_exec": 0,
-    "verified_pct": 0.0
+    "unverified": 475,
+    "verified_apis": 11,
+    "verified_exec": 103,
+    "verified_pct": 16.91
   }
 }

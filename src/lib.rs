@@ -1,4 +1,6 @@
 #![no_std]
+#![feature(proc_macro_hygiene)]
+#![cfg_attr(not(verus_keep_ghost), feature(stmt_expr_attributes))]
 #![warn(
     missing_debug_implementations,
     missing_docs,
@@ -130,6 +132,10 @@ mod serde;
 
 mod builder;
 
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::set_lib::{lemma_len_subset, lemma_set_disjoint_lens, FiniteRange};
+
 use alloc::vec::{self, Vec};
 use core::iter::{self, FromIterator, FusedIterator};
 use core::mem::MaybeUninit;
@@ -140,6 +146,7 @@ use core::{fmt, mem, ops, slice};
 /// See the [module documentation] for more details.
 ///
 /// [module documentation]: index.html
+#[verus_verify]
 pub struct Slab<T> {
     // Chunk of memory
     entries: Vec<Entry<T>>,
@@ -151,6 +158,82 @@ pub struct Slab<T> {
     // capacity when the slab is full.
     next: usize,
 }
+
+verus! {
+
+impl<T> View for Slab<T> {
+    type V = Map<usize, T>;
+
+    closed spec fn view(&self) -> Map<usize, T> {
+        self.mapping()
+    }
+}
+
+impl<T> Slab<T> {
+    spec fn mapping(&self) -> Map<usize, T> {
+        Map::new(
+            Set::from_finite_type(|key: usize| {
+                key < self.entries@.len()
+                    && (self.entries@[key as int] matches Entry::Occupied(_))
+            }),
+            |key: usize| match self.entries@[key as int] {
+                Entry::Occupied(val) => val,
+                Entry::Vacant(_) => arbitrary(),
+            },
+        )
+    }
+
+    /// The key selected by the next insertion.
+    pub closed spec fn vacant_key_spec(&self) -> usize {
+        self.next
+    }
+
+    /// Occupied keys and a duplicate-free chain ending at the vector length partition all slots.
+    pub closed spec fn wf(&self) -> bool {
+        self.valid()
+    }
+
+    spec fn valid(&self) -> bool {
+        &&& self.len == self@.dom().len()
+        &&& self.entries@.len() <= usize::MAX
+        &&& exists|free: Seq<usize>| #[trigger] self.complete(free)
+    }
+
+    spec fn complete(&self, free: Seq<usize>) -> bool {
+        &&& self.chain(free, 0)
+        &&& self.len + free.len() == self.entries@.len()
+    }
+
+    spec fn chain(&self, free: Seq<usize>, start: usize) -> bool {
+        &&& self.next == head(free, self.entries@.len())
+        &&& free.no_duplicates()
+        &&& forall|pos: int| 0 <= pos < free.len() ==> {
+            let key = #[trigger] free[pos];
+            &&& start <= key < self.entries@.len()
+            &&& self.entries@[key as int] == Entry::Vacant(
+                if pos == 0 {
+                    self.entries@.len() as usize
+                } else {
+                    free[pos - 1]
+                },
+            )
+        }
+        &&& forall|key: usize|
+            start <= key < self.entries@.len()
+                && ((#[trigger] self.entries@[key as int]) matches Entry::Vacant(_))
+                ==> free.contains(key)
+    }
+}
+
+spec fn head(free: Seq<usize>, size: nat) -> usize {
+    if free.len() == 0 {
+        size as usize
+    } else {
+        free.last()
+    }
+}
+
+} // verus!
 
 impl<T> Clone for Slab<T>
 where
@@ -265,12 +348,15 @@ pub struct Drain<'a, T> {
     len: usize,
 }
 
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::allow(autoderive_clone_without_spec))]
 #[derive(Clone)]
 enum Entry<T> {
     Vacant(usize),
     Occupied(T),
 }
 
+#[verus_verify]
 impl<T> Slab<T> {
     /// Construct a new, empty `Slab`.
     ///
@@ -283,7 +369,14 @@ impl<T> Slab<T> {
     /// # use slab::*;
     /// let slab: Slab<i32> = Slab::new();
     /// ```
+    #[verus_spec(out =>
+        ensures
+            out.wf(),
+            out@ == Map::<usize, T>::empty(),
+            out.vacant_key_spec() == 0,
+    )]
     pub const fn new() -> Self {
+        proof! { Self::lemma_empty(); }
         Self {
             entries: Vec::new(),
             next: 0,
@@ -318,14 +411,23 @@ impl<T> Slab<T> {
     /// // ...but this may make the slab reallocate
     /// slab.insert(11);
     /// ```
+    #[verus_spec(out =>
+        ensures
+            out.wf(),
+            out@ == Map::<usize, T>::empty(),
+            out.vacant_key_spec() == 0,
+    )]
     pub fn with_capacity(capacity: usize) -> Slab<T> {
+        proof! { Self::lemma_empty(); }
         Slab {
             entries: Vec::with_capacity(capacity),
             next: 0,
             len: 0,
         }
     }
+}
 
+impl<T> Slab<T> {
     /// Return the number of values the slab can store without reallocating.
     ///
     /// # Examples
@@ -477,27 +579,82 @@ impl<T> Slab<T> {
 
     /// Iterate through all entries to recreate and repair the vacant list.
     /// self.len must be correct and is not modified.
+    #[verus_spec(
+        requires
+            old(self).len == old(self)@.dom().len(),
+        ensures
+            final(self).wf(),
+            final(self)@ == old(self)@,
+            final(self).len == old(self).len,
+    )]
     fn recreate_vacant_list(&mut self) {
+        proof! { broadcast use lemma_model; }
         self.next = self.entries.len();
+        /* Verus does not support mutable slice iterator combinators
+         * (`iter_mut().enumerate().rev()`) or interior `&mut` pattern binds
+         * (`Entry::Vacant(ref mut next)`); use an indexed reverse loop instead.
+         * Origin Rust:
+         * let mut remaining_vacant = self.entries.len() - self.len;
+         * if remaining_vacant == 0 {
+         *     return;
+         * }
+         * for (i, entry) in self.entries.iter_mut().enumerate().rev() {
+         *     if let Entry::Vacant(ref mut next) = *entry {
+         *         *next = self.next;
+         *         self.next = i;
+         *         remaining_vacant -= 1;
+         *         if remaining_vacant == 0 {
+         *             break;
+         *         }
+         *     }
+         * }
+         */
+        let mut cursor = self.next;
+        proof_decl! {
+            let ghost mut free = Seq::<usize>::empty();
+        }
+        proof! { self.lemma_partition(free, cursor); }
         // We can stop once we've found all vacant entries
         let mut remaining_vacant = self.entries.len() - self.len;
-        if remaining_vacant == 0 {
-            return;
-        }
 
         // Iterate in reverse order so that lower keys are at the start of
         // the vacant list. This way future shrinks are more likely to be
         // able to remove vacant entries.
-        for (i, entry) in self.entries.iter_mut().enumerate().rev() {
-            if let Entry::Vacant(ref mut next) = *entry {
-                *next = self.next;
-                self.next = i;
+        #[verus_spec(
+            invariant
+                self@ == old(self)@,
+                self.len == old(self).len == self@.dom().len(),
+                cursor <= self.entries@.len() <= usize::MAX,
+                self.chain(free, cursor),
+                self.len + free.len() + remaining_vacant == self.entries@.len(),
+            decreases cursor,
+        )]
+        while remaining_vacant > 0 && cursor > 0 {
+            proof_decl! {
+                let ghost before = *self;
+            }
+            cursor -= 1;
+            if let Entry::Vacant(_) = &self.entries[cursor] {
+                self.entries[cursor] = Entry::Vacant(self.next);
+                self.next = cursor;
                 remaining_vacant -= 1;
-                if remaining_vacant == 0 {
-                    break;
+                proof! {
+                    before.lemma_push(self, free, (cursor + 1) as usize, cursor, cursor);
+                    free = free.push(cursor);
+                    assert(self@ == before@);
+                }
+            } else {
+                proof! {
+                    assert(self.entries@[cursor as int] matches Entry::Occupied(_));
+                    assert forall|item: usize| cursor <= item < self.entries@.len()
+                        && ((#[trigger] self.entries@[item as int]) matches Entry::Vacant(_))
+                        implies free.contains(item) by {
+                        assert(item > cursor);
+                    }
                 }
             }
         }
+        proof! { self.lemma_partition(free, cursor); }
     }
 
     /// Reduce the capacity as much as possible, changing the key for elements when necessary.
@@ -611,7 +768,14 @@ impl<T> Slab<T> {
     /// slab.clear();
     /// assert!(slab.is_empty());
     /// ```
+    #[verus_spec(
+        ensures
+            final(self).wf(),
+            final(self)@ == Map::<usize, T>::empty(),
+            final(self).vacant_key_spec() == 0,
+    )]
     pub fn clear(&mut self) {
+        proof! { Self::lemma_empty(); }
         self.entries.clear();
         self.len = 0;
         self.next = 0;
@@ -631,7 +795,14 @@ impl<T> Slab<T> {
     ///
     /// assert_eq!(3, slab.len());
     /// ```
+    #[verus_spec(size =>
+        requires
+            self.wf(),
+        ensures
+            size == self@.dom().len(),
+    )]
     pub fn len(&self) -> usize {
+        proof! { broadcast use lemma_model; }
         self.len
     }
 
@@ -647,7 +818,14 @@ impl<T> Slab<T> {
     /// slab.insert(1);
     /// assert!(!slab.is_empty());
     /// ```
+    #[verus_spec(
+        requires
+            self.wf(),
+        returns
+            self@.dom().len() == 0,
+    )]
     pub fn is_empty(&self) -> bool {
+        proof! { broadcast use lemma_model; }
         self.len == 0
     }
 
@@ -729,10 +907,28 @@ impl<T> Slab<T> {
     /// assert_eq!(slab.get(key), Some(&"hello"));
     /// assert_eq!(slab.get(123), None);
     /// ```
+    #[verus_spec(out =>
+        ensures
+            out.is_some() == self@.contains_key(key),
+            out.is_some() ==> *out.unwrap() == self@[key],
+    )]
     pub fn get(&self, key: usize) -> Option<&T> {
-        match self.entries.get(key) {
-            Some(Entry::Occupied(val)) => Some(val),
-            _ => None,
+        proof! { broadcast use lemma_model; }
+        /* vstd does not specify `slice::get` (`self.entries.get(key)`);
+         * check bounds explicitly and index `self.entries` instead.
+         * Origin Rust:
+         * match self.entries.get(key) {
+         *     Some(Entry::Occupied(val)) => Some(val),
+         *     _ => None,
+         * }
+         */
+        if key < self.entries.len() {
+            match &self.entries[key] {
+                Entry::Occupied(val) => Some(val),
+                Entry::Vacant(_) => None,
+            }
+        } else {
+            None
         }
     }
 
@@ -1026,7 +1222,18 @@ impl<T> Slab<T> {
     /// let key = slab.insert("hello");
     /// assert_eq!(slab[key], "hello");
     /// ```
+    #[verus_spec(out =>
+        requires
+            old(self).wf(),
+            old(self)@.dom().len() < usize::MAX,
+        ensures
+            final(self).wf(),
+            out == old(self).vacant_key_spec(),
+            !old(self)@.contains_key(out),
+            final(self)@ == old(self)@.insert(out, val),
+    )]
     pub fn insert(&mut self, val: T) -> usize {
+        proof! { broadcast use lemma_model; }
         let key = self.next;
 
         self.insert_at(key, val);
@@ -1054,7 +1261,21 @@ impl<T> Slab<T> {
     /// slab.remove(0);
     /// assert_eq!(slab.vacant_key(), 0);
     /// ```
+    #[verus_spec(key =>
+        requires
+            self.wf(),
+        ensures
+            key == self.vacant_key_spec(),
+            !self@.contains_key(key),
+    )]
     pub fn vacant_key(&self) -> usize {
+        proof! {
+            broadcast use lemma_model;
+            let free = choose|free| self.complete(free);
+            if free.len() > 0 {
+                assert(free[free.len() - 1] == self.next);
+            }
+        }
         self.next
     }
 
@@ -1088,18 +1309,68 @@ impl<T> Slab<T> {
         }
     }
 
+    #[verus_spec(
+        requires
+            old(self).wf(),
+            key == old(self).next,
+            old(self).len < usize::MAX,
+        ensures
+            final(self).wf(),
+            !old(self)@.contains_key(key),
+            final(self)@ == old(self)@.insert(key, val),
+    )]
     fn insert_at(&mut self, key: usize, val: T) {
+        proof! { broadcast use lemma_model; }
+        proof_decl! {
+            let ghost free = choose|free| self.complete(free);
+        }
+        proof! {
+            assert(free.len() > 0 ==> free[free.len() - 1] == key);
+        }
         self.len += 1;
 
         if key == self.entries.len() {
             self.entries.push(Entry::Occupied(val));
             self.next = key + 1;
+            proof! {
+                assert(self.complete(Seq::empty()));
+            }
         } else {
-            self.next = match self.entries.get(key) {
-                Some(&Entry::Vacant(next)) => next,
+            /* vstd does not specify `slice::get` (`self.entries.get(key)`);
+             * `key < self.entries.len()` is proved from `self.wf()`, so index directly.
+             * Origin Rust:
+             * self.next = match self.entries.get(key) {
+             *     Some(&Entry::Vacant(next)) => next,
+             *     _ => unreachable!(),
+             * };
+             */
+            self.next = match &self.entries[key] {
+                Entry::Vacant(next) => *next,
                 _ => unreachable!(),
             };
             self.entries[key] = Entry::Occupied(val);
+            proof! {
+                let rest = free.drop_last();
+                assert forall|pos: int| 0 <= pos < rest.len() implies #[trigger] rest[pos] != key by {
+                    assert(rest[pos] == free[pos]);
+                }
+                assert forall|item: usize| item < self.entries@.len()
+                    && ((#[trigger] self.entries@[item as int]) matches Entry::Vacant(_))
+                    implies rest.contains(item) by {
+                    assert(free.contains(item));
+                    let pos = choose|pos: int| 0 <= pos < free.len() && free[pos] == item;
+                    assert(rest[pos] == item);
+                }
+                assert(self.complete(rest));
+            }
+        }
+        proof! {
+            assert(self@ =~= old(self)@.insert(key, val)) by {
+                assert(self.entries@[key as int] == Entry::Occupied(val));
+                assert forall|item: usize| item != key && item < self.entries@.len() implies
+                    #[trigger] self.entries@[item as int] == old(self).entries@[item as int] by {};
+            }
+            assert(self@.dom() =~= old(self)@.dom().insert(key));
         }
     }
 
@@ -1120,24 +1391,61 @@ impl<T> Slab<T> {
     /// assert_eq!(slab.try_remove(hello), Some("hello"));
     /// assert!(!slab.contains(hello));
     /// ```
+    #[verus_spec(out =>
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self)@ == old(self)@.remove(key),
+            out.is_some() == old(self)@.contains_key(key),
+            out.is_some() ==> out.unwrap() == old(self)@[key] && final(self).vacant_key_spec() == key,
+            out.is_none() ==> *final(self) == *old(self),
+    )]
     pub fn try_remove(&mut self, key: usize) -> Option<T> {
-        if let Some(entry) = self.entries.get_mut(key) {
-            if let Entry::Occupied(_) = entry {
-                // Here we use `std::mem::replace` to move the entry's value to
-                // the stack and set the entry as vacant in one shot. By doing
-                // this only when the entry is occupied, the compiler should be
-                // able to elide copying the bytes to the stack if the value
-                // turns out to be unused.
-
-                let val = match core::mem::replace(entry, Entry::Vacant(self.next)) {
-                    Entry::Occupied(val) => val, // confirmed occupied above
-                    _ => unreachable!(),
-                };
-
-                self.len -= 1;
-                self.next = key;
-                return val.into();
+        proof! { broadcast use lemma_model; }
+        /* Verus does not support `Vec::get_mut` returning `Option<&mut T>`,
+         * `core::mem::replace` on a borrowed slot, or `val.into()` for `Option`.
+         * Origin Rust:
+         * if let Some(entry) = self.entries.get_mut(key) {
+         *     if let Entry::Occupied(_) = entry {
+         *         let val = match core::mem::replace(entry, Entry::Vacant(self.next)) {
+         *             Entry::Occupied(val) => val, // confirmed occupied above
+         *             _ => unreachable!(),
+         *         };
+         *         self.len -= 1;
+         *         self.next = key;
+         *         return val.into();
+         *     }
+         * }
+         */
+        if self.contains(key) {
+            proof_decl! {
+                let ghost free = choose|free| self.complete(free);
             }
+            // Here we use `std::mem::replace` to move the entry's value to
+            // the stack and set the entry as vacant in one shot. By doing
+            // this only when the entry is occupied, the compiler should be
+            // able to elide copying the bytes to the stack if the value
+            // turns out to be unused.
+
+            let mut previous = Entry::Vacant(self.next);
+            core::mem::swap(&mut self.entries[key], &mut previous);
+            let val = match previous {
+                Entry::Occupied(val) => val, // confirmed occupied above
+                _ => unreachable!(),
+            };
+            self.len -= 1;
+            self.next = key;
+            proof! {
+                old(self).lemma_push(self, free, 0, key, 0);
+                assert(self.complete(free.push(key)));
+                assert(self@ =~= old(self)@.remove(key));
+                assert(self@.dom() =~= old(self)@.dom().remove(key));
+            }
+            return Some(val);
+        }
+        proof! {
+            assert(self@ =~= old(self)@.remove(key));
         }
         None
     }
@@ -1163,6 +1471,16 @@ impl<T> Slab<T> {
     /// assert!(!slab.contains(hello));
     /// ```
     #[track_caller]
+    #[verus_spec(out =>
+        requires
+            old(self).wf(),
+            old(self)@.contains_key(key),
+        ensures
+            final(self).wf(),
+            final(self)@ == old(self)@.remove(key),
+            out == old(self)@[key],
+            final(self).vacant_key_spec() == key,
+    )]
     pub fn remove(&mut self, key: usize) -> T {
         self.try_remove(key).expect("invalid key")
     }
@@ -1182,8 +1500,13 @@ impl<T> Slab<T> {
     ///
     /// assert!(!slab.contains(hello));
     /// ```
+    #[verus_spec(returns self@.contains_key(key))]
     pub fn contains(&self, key: usize) -> bool {
-        matches!(self.entries.get(key), Some(&Entry::Occupied(_)))
+        /* vstd does not specify `slice::get` (`self.entries.get(key)`);
+         * delegate to verified `Self::get` instead.
+         * Origin Rust: matches!(self.entries.get(key), Some(&Entry::Occupied(_)))
+         */
+        self.get(key).is_some()
     }
 
     /// Retain only the elements specified by the predicate.
@@ -1651,3 +1974,119 @@ impl<T> ExactSizeIterator for Drain<'_, T> {
 }
 
 impl<T> FusedIterator for Drain<'_, T> {}
+
+// Auxiliary proofs
+verus! {
+
+impl<T> Slab<T> {
+    proof fn lemma_empty()
+        ensures
+            forall|slab: Self|
+                slab.entries@.len() == 0 && slab.next == 0 && slab.len == 0 ==> (
+                    #[trigger] slab.wf()
+                        && slab@ == Map::<usize, T>::empty()
+                        && slab.vacant_key_spec() == 0
+                ),
+    {
+        assert forall|slab: Self|
+            slab.entries@.len() == 0 && slab.next == 0 && slab.len == 0 implies (
+                #[trigger] slab.wf()
+                    && slab@ == Map::<usize, T>::empty()
+                    && slab.vacant_key_spec() == 0
+            ) by {
+            assert(slab@ =~= Map::<usize, T>::empty());
+            assert(slab.complete(Seq::empty()));
+        }
+    }
+
+    proof fn lemma_push(
+        &self,
+        after: &Self,
+        free: Seq<usize>,
+        start: usize,
+        key: usize,
+        lower: usize,
+    )
+        requires
+            self.chain(free, start),
+            key < self.entries@.len(),
+            (start == 0 && lower == 0 && (self.entries@[key as int] matches Entry::Occupied(_)))
+                || (start == key + 1 && lower == key),
+            after.next == key,
+            after.entries@ == self.entries@.update(key as int, Entry::Vacant(self.next)),
+        ensures
+            after.chain(free.push(key), lower),
+            start > 0 && (self.entries@[key as int] matches Entry::Vacant(_)) ==> after@ == self@,
+    {
+        if self.entries@[key as int] matches Entry::Vacant(_) {
+            vstd::assert_maps_equal!(after@, self@, item => {
+                if item != key && item < self.entries@.len() {
+                    assert(after.entries@[item as int] == self.entries@[item as int]);
+                }
+            });
+        }
+        let added = free.push(key);
+        assert forall|pos: int| 0 <= pos < free.len() implies #[trigger] free[pos] != key by {};
+        assert forall|item: usize|
+            lower <= item < after.entries@.len()
+                && ((#[trigger] after.entries@[item as int]) matches Entry::Vacant(_))
+                implies added.contains(item) by {
+            if item == key {
+                assert(added[free.len() as int] == key);
+            } else {
+                assert(free.contains(item));
+                let pos = choose|pos: int| 0 <= pos < free.len() && free[pos] == item;
+                assert(added[pos] == item);
+            }
+        }
+    }
+
+    proof fn lemma_partition(&self, free: Seq<usize>, start: usize)
+        requires
+            self.chain(free, start),
+            self.entries@.len() <= usize::MAX,
+            self.len == self@.dom().len(),
+        ensures
+            self.len + free.len() <= self.entries@.len(),
+            start == 0 ==> self.len + free.len() == self.entries@.len(),
+            self.len + free.len() == self.entries@.len() ==> self.complete(free),
+    {
+        let size = self.entries@.len() as usize;
+        let slots = usize::range_set(0, size);
+        let known = self@.dom() + free.to_set();
+        usize::range_properties(0, size);
+        free.unique_seq_to_set();
+        assert forall|key: usize| #[trigger] free.to_set().contains(key) implies
+            key < size && (self.entries@[key as int] matches Entry::Vacant(_)) by {
+            let pos = choose|pos: int| 0 <= pos < free.len() && free[pos] == key;
+        }
+        assert(self@.dom().disjoint(free.to_set()));
+        lemma_set_disjoint_lens(self@.dom(), free.to_set());
+        lemma_len_subset(known, slots);
+        if start == 0 {
+            assert(known =~= slots);
+        }
+        if known.len() == size {
+            assert forall|key: usize|
+                key < size && ((#[trigger] self.entries@[key as int]) matches Entry::Vacant(_))
+                implies free.contains(key) by {
+                if !known.contains(key) {
+                    known.lemma_subset_not_in_lt(slots, key);
+                }
+            }
+        }
+    }
+}
+
+broadcast proof fn lemma_model<T>(slab: &Slab<T>)
+    ensures
+        #![trigger slab@]
+        #![trigger slab.wf()]
+        #![trigger slab.vacant_key_spec()]
+        slab@ == slab.mapping(),
+        slab.wf() == slab.valid(),
+        slab.vacant_key_spec() == slab.next,
+{
+}
+
+} // verus!

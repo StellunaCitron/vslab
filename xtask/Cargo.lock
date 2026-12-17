@@ -167,7 +167,7 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 [[package]]
 name = "verikit"
 version = "0.1.0"
-source = "git+https://github.com/StellunaCitron/verikit.git?branch=main#f4710b2b25914272d7148a77769a0206f18190fd"
+source = "git+https://github.com/StellunaCitron/verikit.git?branch=main#ca28c6af5ce420bf3724547011d8532dcfe4a096"
 dependencies = [
  "serde",
  "serde_json",
