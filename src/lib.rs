@@ -949,7 +949,75 @@ impl<T> Slab<T> {
     /// assert_eq!(slab[key], "world");
     /// assert_eq!(slab.get_mut(123), None);
     /// ```
+    #[verus_spec(out =>
+        ensures
+            out.is_some() == old(self)@.contains_key(key),
+            out.is_some() ==> *out.unwrap() == old(self)@[key],
+            out.is_some() ==> final(self)@ == old(self)@.insert(key, *final(out.unwrap())),
+            out.is_none() ==> final(self)@ == old(self)@,
+            final(self)@.dom() == old(self)@.dom(),
+            final(self).vacant_key_spec() == old(self).vacant_key_spec(),
+            old(self).wf() ==> final(self).wf(),
+    )]
     pub fn get_mut(&mut self, key: usize) -> Option<&mut T> {
+        proof! {
+            broadcast use lemma_model;
+            let before = *self;
+            if key < before.entries@.len() {
+                assert(before.entries@.update(key as int, before.entries@[key as int])
+                    =~= before.entries@);
+            }
+            // A miss leaves every slot intact. A hit can only change its payload.
+            assert forall|after: Self|
+                #![trigger after@]
+                #![trigger after.wf()]
+                after.len == before.len && after.next == before.next
+                    && after.entries@.len() == before.entries@.len()
+                    && (if before@.contains_key(key) {
+                        (after.entries@[key as int] matches Entry::Occupied(_))
+                            && after.entries@ == before.entries@.update(
+                                key as int, after.entries@[key as int],
+                            )
+                    } else {
+                        after.entries@ == before.entries@
+                    })
+                implies (
+                    (if before@.contains_key(key) {
+                        after@ == before@.insert(key, after@[key])
+                    } else {
+                        after@ == before@
+                    })
+                    && after@.dom() == before@.dom()
+                    && (before.wf() ==> after.wf())
+                ) by {
+                if before@.contains_key(key) {
+                    assert forall|item: usize| item != key && item < before.entries@.len()
+                        implies #[trigger] after.entries@[item as int]
+                            == before.entries@[item as int] by {};
+                    assert(after@.dom() =~= before@.dom());
+                    assert(after@ =~= before@.insert(key, after@[key]));
+                    if before.wf() {
+                        let free = choose|free| before.complete(free);
+                        assert forall|pos: int| 0 <= pos < free.len() implies
+                            #[trigger] free[pos] != key by {
+                            assert(before.entries@[free[pos] as int] matches Entry::Vacant(_));
+                        }
+                        assert forall|item: usize| item < after.entries@.len()
+                            && ((#[trigger] after.entries@[item as int]) matches Entry::Vacant(_))
+                            implies free.contains(item) by {
+                            assert(before.entries@[item as int] == after.entries@[item as int]);
+                        }
+                        assert(after.complete(free));
+                    }
+                } else {
+                    assert(after@ =~= before@);
+                    if before.wf() {
+                        let free = choose|free| before.complete(free);
+                        assert(after.complete(free));
+                    }
+                }
+            }
+        }
         match self.entries.get_mut(key) {
             Some(&mut Entry::Occupied(ref mut val)) => Some(val),
             _ => None,
