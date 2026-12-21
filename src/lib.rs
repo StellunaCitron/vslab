@@ -254,7 +254,14 @@ where
     }
 }
 
+#[verus_verify]
 impl<T> Default for Slab<T> {
+    #[verus_spec(out =>
+        ensures
+            out.wf(),
+            out@ == Map::<usize, T>::empty(),
+            out.vacant_key_spec() == 0,
+    )]
     fn default() -> Self {
         Slab::new()
     }
