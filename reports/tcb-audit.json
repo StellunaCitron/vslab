@@ -5,7 +5,7 @@
       "context": "match unsafe { &mut *entries_ptr.add(key) } {",
       "file": "src/lib.rs",
       "kind": "unsafe",
-      "line": 1040,
+      "line": 1047,
       "reason": "get_disjoint_mut checks uniqueness and bounds before borrowing distinct entries without reallocating."
     },
     {
@@ -13,7 +13,7 @@
       "context": "unsafe { res_ptr.add(i).write(entry) };",
       "file": "src/lib.rs",
       "kind": "unsafe",
-      "line": 1045,
+      "line": 1052,
       "reason": "get_disjoint_mut enumerates N keys and writes each corresponding array slot exactly once."
     },
     {
@@ -21,7 +21,7 @@
       "context": "Ok(unsafe { res.assume_init() })",
       "file": "src/lib.rs",
       "kind": "unsafe",
-      "line": 1051,
+      "line": 1058,
       "reason": "Only the successful loop exit reaches this point, after all N references have been written."
     },
     {
@@ -29,7 +29,7 @@
       "context": "pub unsafe fn get_unchecked(&self, key: usize) -> &T {",
       "file": "src/lib.rs",
       "kind": "unsafe",
-      "line": 1076,
+      "line": 1083,
       "reason": "The caller must supply an occupied in-bounds key for the shared borrow."
     },
     {
@@ -37,7 +37,7 @@
       "context": "pub unsafe fn get_unchecked_mut(&mut self, key: usize) -> &mut T {",
       "file": "src/lib.rs",
       "kind": "unsafe",
-      "line": 1108,
+      "line": 1115,
       "reason": "The caller must supply an occupied in-bounds key under an exclusive slab borrow."
     },
     {
@@ -45,7 +45,7 @@
       "context": "pub unsafe fn get2_unchecked_mut(&mut self, key1: usize, key2: usize) -> (&mut T, &mut T) {",
       "file": "src/lib.rs",
       "kind": "unsafe",
-      "line": 1142,
+      "line": 1149,
       "reason": "The caller guarantees distinct occupied in-bounds keys, so the two mutable references cannot overlap."
     }
   ],
